@@ -7,7 +7,6 @@ An **API Gateway** is a single entry point for all client requests. Instead of c
 ```
 Frontend → API Gateway → Weather Service
                       → User Service  
-                      → Payment Service
 ```
 
 **Why Build This?**
