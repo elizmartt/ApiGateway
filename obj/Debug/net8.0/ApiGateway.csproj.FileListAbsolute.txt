@@ -59,3 +59,4 @@ C:\Users\User\ApiGateway\obj\Debug\net8.0\refint\ApiGateway.dll
 C:\Users\User\ApiGateway\obj\Debug\net8.0\ApiGateway.pdb
 C:\Users\User\ApiGateway\obj\Debug\net8.0\ApiGateway.genruntimeconfig.cache
 C:\Users\User\ApiGateway\obj\Debug\net8.0\ref\ApiGateway.dll
+C:\Users\User\ApiGateway\obj\Debug\net8.0\ApiGateway.sourcelink.json

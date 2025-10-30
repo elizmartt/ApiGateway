@@ -63,9 +63,9 @@ app.UseHttpsRedirection();
 app.UseAuthorization();
 app.MapControllers();
 
-Console.WriteLine("🚀 API Gateway started successfully!");
-Console.WriteLine($"📡 Kafka Bootstrap: {builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092"}");
-Console.WriteLine($"⚡ Rate Limit: 100 requests per minute");
-Console.WriteLine($"🔗 Listening on: {builder.Configuration["ASPNETCORE_URLS"] ?? "http://localhost:5000"}");
+Console.WriteLine(" API Gateway started successfully!");
+Console.WriteLine($" Kafka Bootstrap: {builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092"}");
+Console.WriteLine($" Rate Limit: 100 requests per minute");
+Console.WriteLine($" Listening on: {builder.Configuration["ASPNETCORE_URLS"] ?? "http://localhost:5000"}");
 
 app.Run();

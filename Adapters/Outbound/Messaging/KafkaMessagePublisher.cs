@@ -21,7 +21,7 @@ public class KafkaMessagePublisher : IMessagePublisher, IDisposable
         };
 
         _producer = new ProducerBuilder<string, string>(config).Build();
-        
+
         _jsonOptions = new JsonSerializerOptions
         {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -39,9 +39,7 @@ public class KafkaMessagePublisher : IMessagePublisher, IDisposable
                 Value = message,
                 Timestamp = Timestamp.Default
             };
-
             var result = await _producer.ProduceAsync(topic, kafkaMessage);
-            
             Console.WriteLine($"Message delivered to {result.TopicPartitionOffset}");
         }
         catch (ProduceException<string, string> ex)
@@ -55,17 +53,17 @@ public class KafkaMessagePublisher : IMessagePublisher, IDisposable
     {
         var json = JsonSerializer.Serialize(eventData, _jsonOptions);
         var key = GetEventKey(eventData);
-        
+
         await PublishAsync(topic, json, key);
     }
 
     private string GetEventKey<T>(T eventData)
     {
         var properties = typeof(T).GetProperties();
-        
-        var idProperty = properties.FirstOrDefault(p => 
+
+        var idProperty = properties.FirstOrDefault(p =>
             p.Name.EndsWith("Id", StringComparison.OrdinalIgnoreCase));
-        
+
         if (idProperty != null)
         {
             var value = idProperty.GetValue(eventData);
@@ -74,7 +72,7 @@ public class KafkaMessagePublisher : IMessagePublisher, IDisposable
                 return value.ToString() ?? Guid.NewGuid().ToString();
             }
         }
-        
+
         return Guid.NewGuid().ToString();
     }
 

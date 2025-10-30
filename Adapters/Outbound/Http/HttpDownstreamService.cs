@@ -1,13 +1,11 @@
-using ApiGateway.Ports;
+using ApiGateway.Ports;//IDownstreamService
 using System.Text;
 using System.Text.Json;
 
 namespace ApiGateway.Adapters.Outbound.Http;
 
-/// <summary>
 /// HTTP client implementation for calling downstream services
 /// This is an outbound adapter that implements the IDownstreamService port
-/// </summary>
 public class HttpDownstreamService : IDownstreamService
 {
     private readonly HttpClient _httpClient;
@@ -25,9 +23,9 @@ public class HttpDownstreamService : IDownstreamService
     }
 
     public async Task<ServiceResponse> ForwardRequestAsync(
-        string serviceName, 
-        string path, 
-        string method, 
+        string serviceName,
+        string path,
+        string method,
         object? body = null)
     {
         if (!_serviceUrls.TryGetValue(serviceName, out var baseUrl))
@@ -36,7 +34,7 @@ public class HttpDownstreamService : IDownstreamService
         }
 
         var url = $"{baseUrl.TrimEnd('/')}{path}";
-        
+
         try
         {
             HttpResponseMessage response = method.ToUpper() switch
@@ -66,12 +64,12 @@ public class HttpDownstreamService : IDownstreamService
     }
 
     private async Task<HttpResponseMessage> SendWithBodyAsync(
-        string url, 
-        HttpMethod method, 
+        string url,
+        HttpMethod method,
         object? body)
     {
         var request = new HttpRequestMessage(method, url);
-        
+
         if (body != null)
         {
             var json = JsonSerializer.Serialize(body, _jsonOptions);

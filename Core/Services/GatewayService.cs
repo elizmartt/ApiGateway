@@ -33,10 +33,10 @@ public class RequestProcessedEvent
     public bool RateLimited { get; set; }
 }
 
-/// <summary>
+
 /// Core service that orchestrates API Gateway functionality
-/// This is the heart of the hexagonal architecture - pure business logic
-/// </summary>
+/// This is the heart of the hexagonal architecture
+
 public class GatewayService
 {
     private readonly IRateLimiter _rateLimiter;
@@ -60,7 +60,7 @@ public class GatewayService
     /// </summary>
     public async Task<GatewayResponse> ProcessRequestAsync(ApiRequest request)
     {
-        // Step 1: Validate the request
+        //  Validate the request
         if (string.IsNullOrEmpty(request.ClientId))
         {
             return new GatewayResponse
@@ -71,14 +71,14 @@ public class GatewayService
             };
         }
 
-        // Step 2: Check rate limiting
+        //  Check rate limiting
         var isAllowed = await _rateLimiter.IsRequestAllowedAsync(request.ClientId, request.Endpoint);
-        
+
         if (!isAllowed)
         {
             // Publish rate limit event to Kafka
             await PublishRequestEventAsync(request, 429, true);
-            
+
             return new GatewayResponse
             {
                 StatusCode = 429,
@@ -87,12 +87,12 @@ public class GatewayService
             };
         }
 
-        // Step 3: Find route configuration
+        // Find route 
         var route = FindRoute(request.Path);
         if (route == null)
         {
             await PublishRequestEventAsync(request, 404, false);
-            
+
             return new GatewayResponse
             {
                 StatusCode = 404,
@@ -101,11 +101,11 @@ public class GatewayService
             };
         }
 
-        // Step 4: Validate HTTP method
+        //  Validate HTTP method
         if (!route.AllowedMethods.Contains(request.Method.ToUpper()))
         {
             await PublishRequestEventAsync(request, 405, false);
-            
+
             return new GatewayResponse
             {
                 StatusCode = 405,
@@ -114,7 +114,7 @@ public class GatewayService
             };
         }
 
-        // Step 5: Forward request to downstream service
+        // Forward request to downstream service
         try
         {
             var serviceResponse = await _downstreamService.ForwardRequestAsync(
@@ -124,7 +124,7 @@ public class GatewayService
                 request.Body
             );
 
-            // Step 6: Publish success event to Kafka
+            // Publish success event to Kafka
             await PublishRequestEventAsync(request, serviceResponse.StatusCode, false);
 
             return new GatewayResponse
@@ -137,7 +137,7 @@ public class GatewayService
         }
         catch (Exception ex)
         {
-            // Step 7: Handle errors and publish failure event
+            // Handle errors and publish failure event
             await PublishRequestEventAsync(request, 500, false);
 
             return new GatewayResponse
@@ -149,13 +149,13 @@ public class GatewayService
         }
     }
 
-    /// <summary>
+
     /// Gets rate limit information for a client
-    /// </summary>
+
     public async Task<RateLimitInfo> GetRateLimitInfoAsync(string clientId, string endpoint)
     {
         var remaining = await _rateLimiter.GetRemainingRequestsAsync(clientId, endpoint);
-        
+
         return new RateLimitInfo
         {
             ClientId = clientId,
@@ -194,7 +194,6 @@ public class GatewayService
 
     private Dictionary<string, RouteConfig> InitializeRoutes()
     {
-        // Example routes - in production, load from configuration
         return new Dictionary<string, RouteConfig>
         {
             ["weather"] = new RouteConfig
