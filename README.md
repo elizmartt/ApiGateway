@@ -1,204 +1,209 @@
-# API Gateway - Hexagonal Architecture
+# 🚀 API Gateway - Hexagonal Architecture
 
-A production-ready API Gateway implementation using Hexagonal Architecture (Ports & Adapters), with rate limiting and Kafka event publishing.
+A production-ready API Gateway built with .NET 8, implementing Hexagonal Architecture (Ports & Adapters) with rate limiting and Kafka event streaming. **No manual thread management** - everything uses async/await for optimal performance.
 
-## 🏗️ Architecture Overview
+An **API Gateway** is a single entry point for all client requests. Instead of clients calling multiple backend services directly, they call the gateway, which routes requests to the appropriate services.
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                   Inbound Adapters (HTTP)                   │
-│              GatewayController.cs (REST API)                │
-└────────────────────────┬────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────┐
-│                      Core Domain                            │
-│   GatewayService.cs (Business Logic - No Dependencies)      │
-│   Entities: ApiRequest, RouteConfig, RequestProcessedEvent  │
-└───┬─────────────────┬─────────────────┬─────────────────────┘
-    │                 │                 │
-    │ Uses Ports      │ Uses Ports      │ Uses Ports
-    ▼                 ▼                 ▼
-┌───────────────┐ ┌──────────────┐ ┌──────────────────────┐
-│ IRateLimiter  │ │ IMessagePub  │ │ IDownstreamService   │
-└───┬───────────┘ └──┬───────────┘ └──┬───────────────────┘
-    │                │                 │
-    ▼                ▼                 ▼
-┌─────────────────────────────────────────────────────────────┐
-│              Outbound Adapters (Infrastructure)             │
-│  InMemoryRateLimiter | KafkaMessagePublisher |             │
-│                    HttpDownstreamService                    │
-└─────────────────────────────────────────────────────────────┘
+Frontend → API Gateway → Weather Service
+                      → User Service  
+```
+
+**Why Build This?**
+-  **Single Entry Point** - Clients only need to know one URL
+-  **Rate Limiting** - Prevent abuse (100 requests/minute per client)
+-  **Security** - Centralized authentication/authorization
+-  **Event Streaming** - All requests logged to Kafka for analytics
+-  **Clean Architecture** - Easy to test, maintain, and extend
+
+---
+
+## Features
+
+### Core Features
+-  **Rate Limiting** - In-memory sliding window algorithm (100 req/min)
+-  **Request Routing** - Dynamic routing to downstream services
+-  **Kafka Integration** - Event streaming for all requests
+-  **Health Checks** - `/gateway/health` endpoint for monitoring
+-  **Rate Limit Info** - Clients can check remaining requests
+-  **Async/Await** - No manual threads, highly efficient
+
+### Architecture Features
+-  **Hexagonal Architecture** - Clean separation of concerns
+-  **Ports & Adapters** - Easy to swap implementations
+-  **Testable** - Core has zero infrastructure dependencies
+-  **Dependency Injection** - Loosely coupled components
+-  **Domain-Driven Design** - Business logic isolated from infrastructure
+<img width="1007" height="697" alt="image" src="https://github.com/user-attachments/assets/8b02687d-7b24-4078-a963-00835a173b86" />
+
+
+##  Architecture
+
+### Hexagonal Architecture Diagram
+
+```
+                    ┌─────────────────────────────────┐
+                    │   INBOUND ADAPTERS (HTTP)       │
+                    │   GatewayController.cs          │
+                    │   (HTTP → Domain)               │
+                    └──────────────┬──────────────────┘
+                                   │
+                                   ▼
+              ┌────────────────────────────────────────┐
+              │         PORTS (Interfaces)             │
+              │  IRateLimiter, IMessagePublisher,      │
+              │  IDownstreamService                    │
+              └──────────────┬─────────────────────────┘
+                             │
+                             ▼
+              ┌────────────────────────────────────────┐
+              │         CORE (Business Logic)          │
+              │       GatewayService.cs                │
+              │  - Rate limiting orchestration         │
+              │  - Request routing logic               │
+              │  - Event publishing orchestration      │
+              │  NO infrastructure dependencies!       │
+              └──────────────┬─────────────────────────┘
+                             │
+                             ▼
+              ┌────────────────────────────────────────┐
+              │         PORTS (Interfaces)             │
+              │  Contracts defined by Core             │
+              └──────────────┬─────────────────────────┘
+                             │
+                             ▼
+              ┌────────────────────────────────────────┐
+              │    OUTBOUND ADAPTERS (Infrastructure)  │
+              │                                        │
+              │  InMemoryRateLimiter.cs                │
+              │  (Domain → Memory)                     │
+              │                                        │
+              │  KafkaMessagePublisher.cs              │
+              │  (Domain → Kafka)                      │
+              │                                        │
+              │  HttpDownstreamService.cs              │
+              │  (Domain → HTTP Services)              │
+              └────────────────────────────────────────┘
 ```
 
 ## 📁 Project Structure
 
 ```
 ApiGateway/
-├── Adapters/
-│   ├── Inbound/
-│   │   └── Http/
-│   │       └── Controllers/
-│   │           └── GatewayController.cs     # HTTP → Domain
-│   └── Outbound/
-│       ├── RateLimiting/
-│       │   └── InMemoryRateLimiter.cs       # Domain → Rate Limiter
-│       ├── Messaging/
-│       │   └── KafkaMessagePublisher.cs     # Domain → Kafka
-│       └── Http/
-│           └── HttpDownstreamService.cs     # Domain → HTTP Clients
-├── Core/
-│   ├── Entities/
-│   │   └── DomainEntities.cs                # ApiRequest, Client, etc.
+│
+├── Program.cs                          # Application entry point
+├── appsettings.json                    # Configuration
+├── docker-compose.yml                  # Kafka setup
+│
+├── Ports/                              # 🔌 INTERFACES (Contracts)
+│   ├── IRateLimiter.cs                 # Rate limiting contract
+│   ├── IMessagePublisher.cs            # Messaging contract
+│   └── IDownstreamService.cs           # HTTP forwarding contract
+│
+├── Core/                               #  DOMAIN LOGIC
 │   └── Services/
-│       └── GatewayService.cs                # Business Logic
-├── Ports/
-│   ├── IRateLimiter.cs                      # Rate limiting contract
-│   ├── IMessagePublisher.cs                 # Messaging contract
-│   └── IDownstreamService.cs                # Downstream calls contract
-├── Program.cs                               # Startup & DI wiring
-├── appsettings.json                         # Configuration
-└── ApiGateway.csproj                        # NuGet packages
+│       └── GatewayService.cs           # Business logic orchestration
+│                                       # (Rate limit → Route → Forward → Publish)
+│
+├── Adapters/
+│   │
+│   ├── Inbound/                        #  INCOMING (HTTP → Domain)
+│   │   └── Http/Controllers/
+│   │       └── GatewayController.cs    # REST API endpoints
+│   │
+│   └── Outbound/                       #  OUTGOING (Domain → Infrastructure)
+│       ├── RateLimiting/
+│       │   └── InMemoryRateLimiter.cs  # Sliding window rate limiter
+│       ├── Messaging/
+│       │   └── KafkaMessagePublisher.cs # Kafka event publisher
+│       └── Http/
+│           └── HttpDownstreamService.cs # HTTP client for services
+│
+└── Tests/                              # (Add your tests here!)
+
+### Request Flow
+
+```
+1. Client Request
+   GET /gateway/api/weather
+   X-Client-Id: eliza123
+   
+2. GatewayController (Inbound Adapter)
+   - Extracts clientId from header
+   - Creates ApiRequest (domain object)
+   - Calls GatewayService
+   
+3. GatewayService (Core Logic)
+   ├─ Step 1: Check Rate Limit
+   │  └─ Calls: IRateLimiter.IsRequestAllowedAsync()
+   │     └─ InMemoryRateLimiter checks if eliza123 has requests left
+   │        Result:  Allowed (45/100 used)
+   │
+   ├─ Step 2: Find Route
+   │  └─ Looks up: /api/weather → WeatherService at http://localhost:5001
+   │
+   ├─ Step 3: Forward Request
+   │  └─ Calls: IDownstreamService.ForwardRequestAsync()
+   │     └─ HttpDownstreamService makes HTTP call
+   │        GET http://localhost:5001/weather
+   │        Response: {"temp": 72, "condition": "sunny"}
+   │
+   └─ Step 4: Publish Event
+      └─ Calls: IMessagePublisher.PublishEventAsync()
+         └─ KafkaMessagePublisher sends to Kafka
+            Topic: gateway-events
+            Message: {requestId, clientId, statusCode, timestamp}
+   
+4. Return Response
+   HTTP/1.1 200 OK
+   X-RateLimit-Remaining: 55
+   
+   {
+     "success": true,
+     "message": "{\"temp\": 72, \"condition\": \"sunny\"}",
+     "requestId": "abc-123"
+   }
 ```
 
-## 🚀 Getting Started
+### Rate Limiting Algorithm
 
-### Prerequisites
+**Sliding Window:**
+```
+Window: 1 minute
+Limit: 100 requests
 
-- .NET 8 SDK
-- Kafka (running on localhost:9092)
-- Downstream services (or use mock endpoints)
+Timeline:
+├──────────────────────────────────┤
+0s                               60s
 
-### Run the Gateway
+Request 1 at 0s   → Count: 1   ✅ Allow
+Request 2 at 5s   → Count: 2   ✅ Allow
+...
+Request 100 at 45s → Count: 100 ✅ Allow
+Request 101 at 50s → Count: 100 ❌ DENY (rate limited!)
 
-```bash
-# Restore packages
-dotnet restore
-
-# Run the application
-dotnet run
-
-# Gateway will start on http://localhost:5000
+At 61s: Window expires, count resets to 0
 ```
 
-### Test Requests
+### Kafka Event Publishing
 
-```bash
-# Health check
-curl http://localhost:5000/gateway/health
-
-# Forward request (include client ID header)
-curl -H "X-Client-Id: client123" \
-     http://localhost:5000/gateway/api/weather
-
-# Check rate limit info
-curl -H "X-Client-Id: client123" \
-     http://localhost:5000/gateway/ratelimit?endpoint=/api/weather
-```
-
-## 🔧 Configuration
-
-Edit `appsettings.json`:
-
+**What Gets Published:**
 ```json
 {
-  "Kafka": {
-    "BootstrapServers": "localhost:9092"
-  },
-  "Services": {
-    "WeatherService": "http://localhost:5001",
-    "UserService": "http://localhost:5002"
-  },
-  "RateLimit": {
-    "RequestsPerMinute": 100
-  }
-}
-```
-
-## 📊 How It Works
-
-1. **Client sends request** → GatewayController (Inbound Adapter)
-2. **Controller extracts data** → Creates ApiRequest (Domain Entity)
-3. **Calls GatewayService** → Core business logic executes:
-   - Checks rate limit via IRateLimiter port
-   - Routes to correct downstream service via IDownstreamService port
-   - Publishes events to Kafka via IMessagePublisher port
-4. **Returns response** → Back through controller to client
-
-## 🎯 Key Benefits
-
-- ✅ **No threads** - All async/await, no manual threading
-- ✅ **Testable** - Core has zero infrastructure dependencies
-- ✅ **Flexible** - Swap adapters without changing core logic
-- ✅ **Clean** - Clear separation of concerns
-- ✅ **Production-ready** - Rate limiting, event sourcing, error handling
-
-## 📝 Rate Limiting
-
-- **Algorithm**: Sliding window (1 minute)
-- **Default**: 100 requests per minute per client
-- **Storage**: In-memory (can swap for Redis adapter)
-- **Headers**: `X-RateLimit-Remaining` in responses
-
-## 📨 Kafka Events
-
-Events published to `gateway-events` topic:
-
-```json
-{
-  "requestId": "guid",
-  "clientId": "client123",
+  "requestId": "abc-123",
+  "clientId": "eliza123",
   "endpoint": "/api/weather",
   "statusCode": 200,
-  "processedAt": "2025-10-28T10:30:00Z",
+  "processedAt": "2025-10-28T20:00:00Z",
   "rateLimited": false
 }
 ```
 
-## 🔄 Adding New Adapters
+**Who Can Consume:**
+- **Analytics Service** - Count requests per user/endpoint
+- **Billing Service** - Charge users per API call
+- **Monitoring Service** - Alert on errors (statusCode 500)
+- **Audit Service** - Compliance logging
 
-### Example: Redis Rate Limiter
+---
 
-1. Create `RedisRateLimiter.cs` implementing `IRateLimiter`
-2. Register in `Program.cs`:
-
-```csharp
-builder.Services.AddSingleton<IRateLimiter>(
-    new RedisRateLimiter("localhost:6379"));
-```
-
-No changes needed in Core!
-
-## 🧪 Testing
-
-The hexagonal architecture makes testing easy:
-
-```csharp
-// Mock the ports
-var mockRateLimiter = new Mock<IRateLimiter>();
-var mockPublisher = new Mock<IMessagePublisher>();
-var mockDownstream = new Mock<IDownstreamService>();
-
-// Test core logic in isolation
-var service = new GatewayService(
-    mockRateLimiter.Object,
-    mockPublisher.Object,
-    mockDownstream.Object
-);
-
-// Pure business logic testing - no HTTP, no Kafka, no infrastructure!
-```
-
-## 📦 Dependencies
-
-- **Confluent.Kafka** - Kafka client
-- **ASP.NET Core** - Web framework (only in adapters)
-- **Core has ZERO external dependencies** ✨
-
-## 🎓 Design Principles
-
-1. **Dependency Inversion** - Core depends on interfaces, not implementations
-2. **Single Responsibility** - Each adapter does one thing
-3. **Open/Closed** - Add adapters without modifying core
-4. **Interface Segregation** - Small, focused port interfaces
-5. **No threads** - Async/await for all I/O operations
