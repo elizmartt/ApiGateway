@@ -2,7 +2,7 @@ using ApiGateway.Ports;
 
 namespace ApiGateway.Core.Services;
 
-// Domain Entities in the same file for simplicity
+
 public class ApiRequest
 {
     public string RequestId { get; set; } = Guid.NewGuid().ToString();
@@ -34,8 +34,7 @@ public class RequestProcessedEvent
 }
 
 
-/// Core service that orchestrates API Gateway functionality
-/// This is the heart of the hexagonal architecture
+
 
 public class GatewayService
 {
@@ -166,7 +165,7 @@ public class GatewayService
 
     private RouteConfig? FindRoute(string path)
     {
-        // Simple routing logic - can be enhanced
+
         foreach (var route in _routes.Values)
         {
             if (path.StartsWith(route.Path, StringComparison.OrdinalIgnoreCase))
