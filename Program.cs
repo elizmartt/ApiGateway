@@ -12,42 +12,70 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// Configure HttpClient for downstream services
+// Configure HttpClient
 builder.Services.AddHttpClient();
 
-// Register Ports (Interfaces) with their Adapter implementations
-// This is where we wire the hexagonal architecture together
-
-// Rate Limiter - Outbound Adapter
-builder.Services.AddSingleton<IRateLimiter>(provider => 
+// -------------------------------
+// RATE LIMITING
+// -------------------------------
+builder.Services.AddSingleton<IRateLimiter>(provider =>
     new InMemoryRateLimiter(requestsPerMinute: 100));
 
-// Message Publisher - Outbound Adapter
+// -------------------------------
+// KAFKA MESSAGE PUBLISHER
+// -------------------------------
 builder.Services.AddSingleton<IMessagePublisher>(provider =>
 {
-    var kafkaBootstrapServers = builder.Configuration["Kafka:BootstrapServers"] 
+    var kafkaBootstrapServers = builder.Configuration["Kafka:BootstrapServers"]
         ?? "localhost:9092";
     return new KafkaMessagePublisher(kafkaBootstrapServers);
 });
 
-// Downstream Service - Outbound Adapter
+// -------------------------------
+// NEW: LOAD BALANCING CONFIG
+// -------------------------------
+
+// Add HTTP clients for load-balanced downstream service
+builder.Services.AddHttpClient<LoadBalancedHttpDownstreamService>();
+builder.Services.AddHttpClient<HttpHealthChecker>();
+
+// Register health checker
+builder.Services.AddSingleton<IHealthChecker, HttpHealthChecker>();
+builder.Services.AddHostedService<HttpHealthChecker>();
+
+// Register load balancer strategy
+builder.Services.AddSingleton<ILoadBalancer, WeightedRoundRobinLoadBalancer>();
+
+// Register load-balanced downstream service
 builder.Services.AddScoped<IDownstreamService>(provider =>
 {
-    var httpClient = provider.GetRequiredService<HttpClient>();
-    
-    // Configure downstream service URLs (in production, load from configuration)
-    var serviceUrls = new Dictionary<string, string>
+    var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
+
+    var serviceUrls = new Dictionary<string, List<string>>
     {
-        ["WeatherService"] = builder.Configuration["Services:WeatherService"] 
-            ?? "http://localhost:5001",
-        ["UserService"] = builder.Configuration["Services:UserService"] 
-            ?? "http://localhost:5002"
+        ["WeatherService"] = new()
+        {
+            "http://localhost:5001",
+            "http://localhost:5003"
+        },
+        ["UserService"] = new()
+        {
+            "http://localhost:5002",
+            "http://localhost:5004"
+        }
     };
-    
-    return new HttpDownstreamService(httpClient, serviceUrls);
+
+    return new LoadBalancedHttpDownstreamService(
+        httpClientFactory.CreateClient(nameof(LoadBalancedHttpDownstreamService)),
+        provider.GetRequiredService<ILoadBalancer>(),
+        provider.GetRequiredService<IHealthChecker>(),
+        serviceUrls
+    );
 });
 
-// Core Domain Service
+// -------------------------------
+// CORE DOMAIN SERVICE
+// -------------------------------
 builder.Services.AddScoped<GatewayService>();
 
 var app = builder.Build();
@@ -63,6 +91,7 @@ app.UseHttpsRedirection();
 app.UseAuthorization();
 app.MapControllers();
 
+// Logging startup info
 Console.WriteLine(" API Gateway started successfully!");
 Console.WriteLine($" Kafka Bootstrap: {builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092"}");
 Console.WriteLine($" Rate Limit: 100 requests per minute");
