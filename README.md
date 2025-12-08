@@ -1,4 +1,4 @@
-# 🚀 API Gateway - Hexagonal Architecture
+#  API Gateway - Hexagonal Architecture
 
 A production-ready API Gateway built with .NET 8, implementing Hexagonal Architecture (Ports & Adapters) with rate limiting and Kafka event streaming. **No manual thread management** - everything uses async/await for optimal performance.
 

@@ -1,11 +1,10 @@
-using ApiGateway.Ports;//IDownstreamService
+using ApiGateway.Ports;
 using System.Text;
 using System.Text.Json;
 
 namespace ApiGateway.Adapters.Outbound.Http;
 
-/// HTTP client implementation for calling downstream services
-/// This is an outbound adapter that implements the IDownstreamService port
+
 public class HttpDownstreamService : IDownstreamService
 {
     private readonly HttpClient _httpClient;

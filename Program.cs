@@ -7,11 +7,11 @@ using ApiGateway.Ports;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+<<<<<<< HEAD
 // Configure HttpClient
 builder.Services.AddHttpClient();
 
@@ -24,6 +24,14 @@ builder.Services.AddSingleton<IRateLimiter>(provider =>
 // -------------------------------
 // KAFKA MESSAGE PUBLISHER
 // -------------------------------
+=======
+builder.Services.AddHttpClient();
+
+builder.Services.AddSingleton<IRateLimiter>(provider => 
+    new InMemoryRateLimiter(requestsPerMinute: 100));
+
+
+>>>>>>> ce675c92c303c44d8e6f3b912470334de5e76b7f
 builder.Services.AddSingleton<IMessagePublisher>(provider =>
 {
     var kafkaBootstrapServers = builder.Configuration["Kafka:BootstrapServers"]
@@ -31,6 +39,7 @@ builder.Services.AddSingleton<IMessagePublisher>(provider =>
     return new KafkaMessagePublisher(kafkaBootstrapServers);
 });
 
+<<<<<<< HEAD
 // -------------------------------
 // NEW: LOAD BALANCING CONFIG
 // -------------------------------
@@ -52,6 +61,15 @@ builder.Services.AddScoped<IDownstreamService>(provider =>
     var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
 
     var serviceUrls = new Dictionary<string, List<string>>
+=======
+
+builder.Services.AddScoped<IDownstreamService>(provider =>
+{
+    var httpClient = provider.GetRequiredService<HttpClient>();
+    
+
+    var serviceUrls = new Dictionary<string, string>
+>>>>>>> ce675c92c303c44d8e6f3b912470334de5e76b7f
     {
         ["WeatherService"] = new()
         {
@@ -73,14 +91,18 @@ builder.Services.AddScoped<IDownstreamService>(provider =>
     );
 });
 
+<<<<<<< HEAD
 // -------------------------------
 // CORE DOMAIN SERVICE
 // -------------------------------
+=======
+
+>>>>>>> ce675c92c303c44d8e6f3b912470334de5e76b7f
 builder.Services.AddScoped<GatewayService>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
