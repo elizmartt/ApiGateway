@@ -5,7 +5,6 @@ using System.Text;
 using System.Threading.Tasks;
 using ApiGateway.Ports;
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
 using Polly;
 using Polly.CircuitBreaker;
 
