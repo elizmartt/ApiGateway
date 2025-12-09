@@ -111,15 +111,14 @@ namespace ApiGateway.Adapters.Outbound.HealthChecking
             try
             {
                 // Get all registered services
-                var services = new[] { "DiagnosisService", "DoctorService", "ImageAnalysisService", 
-                                       "SymptomAnalysisService", "LabAnalysisService" };
+                var services = new[] { "WeatherService", "UserService" };
 
                 foreach (var serviceName in services)
                 {
                     var instances = await _loadBalancer.GetAllInstancesAsync(serviceName);
-                    
+
                     var healthCheckTasks = new List<Task>();
-                    
+
                     foreach (var instance in instances)
                     {
                         // Check if health check is due (avoid checking too frequently)

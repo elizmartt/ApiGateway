@@ -59,23 +59,23 @@ namespace ApiGateway.Adapters.Outbound.Http
                             }));
         }
 
-        public async Task<ApiResponse> ForwardRequestAsync(ApiRequest request)
+        public async Task<ServiceResponse> ForwardRequestAsync(
+            string serviceName,
+            string path,
+            string method,
+            object? body = null)
         {
             var stopwatch = Stopwatch.StartNew();
-            
-            // Determine service name from the path
-            var serviceName = DetermineServiceName(request.Path);
-            
+
             // Get next available instance using load balancer
             var instance = await _loadBalancer.GetNextInstanceAsync(serviceName);
-            
+
             if (instance == null)
             {
                 _logger.LogError("No healthy instances available for service: {ServiceName}", serviceName);
-                return new ApiResponse
+                return new ServiceResponse
                 {
-                    Success = false,
-                    Message = $"Service temporarily unavailable: {serviceName}",
+                    Content = $"Service temporarily unavailable: {serviceName}",
                     StatusCode = 503  // Service Unavailable
                 };
             }
@@ -86,38 +86,21 @@ namespace ApiGateway.Adapters.Outbound.Http
                     serviceName, instance.Id, instance.BaseUrl);
 
                 // Build the full URL
-                var url = $"{instance.BaseUrl}{request.Path}";
-                if (!string.IsNullOrEmpty(request.QueryString))
-                {
-                    url += request.QueryString;
-                }
+                var url = $"{instance.BaseUrl.TrimEnd('/')}{path}";
 
                 // Create HTTP request message
                 var httpRequest = new HttpRequestMessage
                 {
-                    Method = GetHttpMethod(request.Method),
+                    Method = GetHttpMethod(method),
                     RequestUri = new Uri(url)
                 };
 
-                // Add headers
-                foreach (var header in request.Headers)
-                {
-                    if (!header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase))
-                    {
-                        httpRequest.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                    }
-                }
-
                 // Add body if present
-                if (!string.IsNullOrEmpty(request.Body))
+                if (body != null)
                 {
-                    httpRequest.Content = new StringContent(request.Body, Encoding.UTF8, "application/json");
+                    var json = System.Text.Json.JsonSerializer.Serialize(body);
+                    httpRequest.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 }
-
-                // Add custom headers for tracing
-                httpRequest.Headers.Add("X-Request-Id", request.RequestId);
-                httpRequest.Headers.Add("X-Forwarded-For", request.ClientId);
-                httpRequest.Headers.Add("X-Gateway-Time", DateTime.UtcNow.ToString("O"));
 
                 // Execute request with retry policy
                 var response = await _retryPolicy.ExecuteAsync(async () =>
@@ -127,35 +110,29 @@ namespace ApiGateway.Adapters.Outbound.Http
 
                 var responseBody = await response.Content.ReadAsStringAsync();
 
-                _logger.LogInformation("Request {RequestId} completed in {ElapsedMs}ms with status {StatusCode}",
-                    request.RequestId, stopwatch.ElapsedMilliseconds, response.StatusCode);
+                _logger.LogInformation("Request completed in {ElapsedMs}ms with status {StatusCode}",
+                    stopwatch.ElapsedMilliseconds, response.StatusCode);
 
-                // Decrement connection count for least-connections algorithm
-                if (_loadBalancer is LeastConnectionsLoadBalancer lcLoadBalancer)
-                {
-                    await lcLoadBalancer.ReleaseConnectionAsync(serviceName, instance.Id);
-                }
+                var headers = response.Headers
+                    .ToDictionary(h => h.Key, h => string.Join(",", h.Value));
 
-                return new ApiResponse
+                return new ServiceResponse
                 {
-                    Success = response.IsSuccessStatusCode,
-                    Message = responseBody,
+                    Content = responseBody,
                     StatusCode = (int)response.StatusCode,
-                    ResponseTime = stopwatch.ElapsedMilliseconds,
-                    TargetInstance = instance.Id
+                    Headers = headers
                 };
             }
             catch (BrokenCircuitException)
             {
                 _logger.LogError("Circuit breaker is open for {ServiceName}", serviceName);
-                
+
                 // Mark instance as unhealthy
                 await _loadBalancer.MarkInstanceUnhealthyAsync(serviceName, instance.Id);
-                
-                return new ApiResponse
+
+                return new ServiceResponse
                 {
-                    Success = false,
-                    Message = "Service circuit breaker is open. Too many failures detected.",
+                    Content = "Service circuit breaker is open. Too many failures detected.",
                     StatusCode = 503
                 };
             }
@@ -163,58 +140,31 @@ namespace ApiGateway.Adapters.Outbound.Http
             {
                 _logger.LogError(ex, "Network error forwarding to {ServiceName} instance {InstanceId}",
                     serviceName, instance.Id);
-                
+
                 // Mark instance as unhealthy
                 await _loadBalancer.MarkInstanceUnhealthyAsync(serviceName, instance.Id);
-                
-                // Try another instance if available
-                return new ApiResponse
+
+                return new ServiceResponse
                 {
-                    Success = false,
-                    Message = $"Network error: {ex.Message}",
+                    Content = $"Network error: {ex.Message}",
                     StatusCode = 502  // Bad Gateway
                 };
             }
             catch (TaskCanceledException)
             {
-                _logger.LogError("Request timeout for {ServiceName} instance {InstanceId}", 
+                _logger.LogError("Request timeout for {ServiceName} instance {InstanceId}",
                     serviceName, instance.Id);
-                
-                return new ApiResponse
+
+                return new ServiceResponse
                 {
-                    Success = false,
-                    Message = "Request timeout",
+                    Content = "Request timeout",
                     StatusCode = 504  // Gateway Timeout
                 };
             }
             finally
             {
                 stopwatch.Stop();
-                
-                // Always decrement connection count
-                if (instance != null && _loadBalancer is LeastConnectionsLoadBalancer lcLoadBalancer)
-                {
-                    await lcLoadBalancer.ReleaseConnectionAsync(serviceName, instance.Id);
-                }
             }
-        }
-
-        private string DetermineServiceName(string path)
-        {
-            // Map paths to service names based on your architecture
-            if (path.Contains("/diagnosis", StringComparison.OrdinalIgnoreCase))
-                return "DiagnosisService";
-            if (path.Contains("/doctor", StringComparison.OrdinalIgnoreCase))
-                return "DoctorService";
-            if (path.Contains("/image-analysis", StringComparison.OrdinalIgnoreCase))
-                return "ImageAnalysisService";
-            if (path.Contains("/symptom", StringComparison.OrdinalIgnoreCase))
-                return "SymptomAnalysisService";
-            if (path.Contains("/lab", StringComparison.OrdinalIgnoreCase))
-                return "LabAnalysisService";
-            
-            // Default fallback
-            return "DefaultService";
         }
 
         private HttpMethod GetHttpMethod(string method)
@@ -231,33 +181,5 @@ namespace ApiGateway.Adapters.Outbound.Http
                 _ => HttpMethod.Get
             };
         }
-    }
-
-    /// <summary>
-    /// Enhanced API Response with load balancing metadata
-    /// </summary>
-    public class ApiResponse
-    {
-        public bool Success { get; set; }
-        public string Message { get; set; } = string.Empty;
-        public int StatusCode { get; set; }
-        public string RequestId { get; set; } = Guid.NewGuid().ToString();
-        public long ResponseTime { get; set; }
-        public string? TargetInstance { get; set; }  // Which instance handled the request
-    }
-
-    /// <summary>
-    /// API Request model
-    /// </summary>
-    public class ApiRequest
-    {
-        public string RequestId { get; set; } = Guid.NewGuid().ToString();
-        public string ClientId { get; set; } = string.Empty;
-        public string Path { get; set; } = string.Empty;
-        public string Method { get; set; } = "GET";
-        public string? QueryString { get; set; }
-        public string? Body { get; set; }
-        public Dictionary<string, string> Headers { get; set; } = new();
-        public DateTime Timestamp { get; set; } = DateTime.UtcNow;
     }
 }

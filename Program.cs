@@ -1,5 +1,7 @@
 using ApiGateway.Adapters.Inbound.Http.Controllers;
 using ApiGateway.Adapters.Outbound.Http;
+using ApiGateway.Adapters.Outbound.HealthChecking;
+using ApiGateway.Adapters.Outbound.LoadBalancing;
 using ApiGateway.Adapters.Outbound.Messaging;
 using ApiGateway.Adapters.Outbound.RateLimiting;
 using ApiGateway.Core.Services;
@@ -11,7 +13,6 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-<<<<<<< HEAD
 // Configure HttpClient
 builder.Services.AddHttpClient();
 
@@ -24,14 +25,6 @@ builder.Services.AddSingleton<IRateLimiter>(provider =>
 // -------------------------------
 // KAFKA MESSAGE PUBLISHER
 // -------------------------------
-=======
-builder.Services.AddHttpClient();
-
-builder.Services.AddSingleton<IRateLimiter>(provider => 
-    new InMemoryRateLimiter(requestsPerMinute: 100));
-
-
->>>>>>> ce675c92c303c44d8e6f3b912470334de5e76b7f
 builder.Services.AddSingleton<IMessagePublisher>(provider =>
 {
     var kafkaBootstrapServers = builder.Configuration["Kafka:BootstrapServers"]
@@ -39,7 +32,6 @@ builder.Services.AddSingleton<IMessagePublisher>(provider =>
     return new KafkaMessagePublisher(kafkaBootstrapServers);
 });
 
-<<<<<<< HEAD
 // -------------------------------
 // NEW: LOAD BALANCING CONFIG
 // -------------------------------
@@ -56,51 +48,44 @@ builder.Services.AddHostedService<HttpHealthChecker>();
 builder.Services.AddSingleton<ILoadBalancer, WeightedRoundRobinLoadBalancer>();
 
 // Register load-balanced downstream service
-builder.Services.AddScoped<IDownstreamService>(provider =>
-{
-    var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
+builder.Services.AddScoped<IDownstreamService, LoadBalancedHttpDownstreamService>();
 
-    var serviceUrls = new Dictionary<string, List<string>>
-=======
-
-builder.Services.AddScoped<IDownstreamService>(provider =>
-{
-    var httpClient = provider.GetRequiredService<HttpClient>();
-    
-
-    var serviceUrls = new Dictionary<string, string>
->>>>>>> ce675c92c303c44d8e6f3b912470334de5e76b7f
-    {
-        ["WeatherService"] = new()
-        {
-            "http://localhost:5001",
-            "http://localhost:5003"
-        },
-        ["UserService"] = new()
-        {
-            "http://localhost:5002",
-            "http://localhost:5004"
-        }
-    };
-
-    return new LoadBalancedHttpDownstreamService(
-        httpClientFactory.CreateClient(nameof(LoadBalancedHttpDownstreamService)),
-        provider.GetRequiredService<ILoadBalancer>(),
-        provider.GetRequiredService<IHealthChecker>(),
-        serviceUrls
-    );
-});
-
-<<<<<<< HEAD
 // -------------------------------
 // CORE DOMAIN SERVICE
 // -------------------------------
-=======
-
->>>>>>> ce675c92c303c44d8e6f3b912470334de5e76b7f
 builder.Services.AddScoped<GatewayService>();
 
 var app = builder.Build();
+
+// Register service instances with load balancer
+var serviceUrls = new Dictionary<string, List<string>>
+{
+    ["WeatherService"] = new()
+    {
+        "http://localhost:5001",
+        "http://localhost:5003"
+    },
+    ["UserService"] = new()
+    {
+        "http://localhost:5002",
+        "http://localhost:5004"
+    }
+};
+
+// Initialize service instances
+var loadBalancer = app.Services.GetRequiredService<ILoadBalancer>();
+foreach (var service in serviceUrls)
+{
+    foreach (var url in service.Value)
+    {
+        await loadBalancer.RegisterInstanceAsync(service.Key, new ServiceInstance
+        {
+            ServiceName = service.Key,
+            BaseUrl = url,
+            IsHealthy = true
+        });
+    }
+}
 
 
 if (app.Environment.IsDevelopment())
