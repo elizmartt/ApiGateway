@@ -22,6 +22,20 @@ public class GatewayController : ControllerBase
     }
 
     /// <summary>
+    /// Simple test endpoint that does NOT call downstream services.
+    /// Use this to verify you can see responses from the gateway.
+    /// </summary>
+    [HttpGet("test")]
+    public IActionResult Test()
+    {
+        return Ok(new
+        {
+            message = "Gateway test OK",
+            time = DateTime.UtcNow
+        });
+    }
+
+    /// <summary>
     /// Health check endpoint for the gateway.
     /// </summary>
     [HttpGet("health")]
@@ -71,19 +85,26 @@ public class GatewayController : ControllerBase
             Headers = Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString())
         };
 
+        // Call core gateway service
         var response = await _gatewayService.ProcessRequestAsync(apiRequest);
 
+        // Rate-limit info header
         var rateLimitInfo = await _gatewayService.GetRateLimitInfoAsync(clientId, endpoint);
         Response.Headers["X-RateLimit-Remaining"] = rateLimitInfo.RemainingRequests.ToString();
 
-        return StatusCode(response.StatusCode, new
+        // Optional routing/perf metadata headers
+        if (!string.IsNullOrEmpty(response.TargetInstance))
+            Response.Headers["X-Target-Instance"] = response.TargetInstance;
+        if (response.ResponseTime.HasValue)
+            Response.Headers["X-Downstream-Response-Time-Ms"] = response.ResponseTime.Value.ToString();
+
+        // 🔴 IMPORTANT: return downstream JSON body directly
+        return new ContentResult
         {
-            success = response.Success,
-            message = response.Message,
-            requestId = apiRequest.RequestId,
-            targetInstance = response.TargetInstance,
-            responseTime = response.ResponseTime
-        });
+            StatusCode = response.StatusCode,
+            ContentType = "application/json",
+            Content = response.Message ?? string.Empty
+        };
     }
 
     /// <summary>
