@@ -1,81 +1,71 @@
-using ApiGateway.Ports;//IDownstreamService
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using ApiGateway.Ports;
 
-namespace ApiGateway.Adapters.Outbound.Http;
-
-/// HTTP client implementation for calling downstream services
-/// This is an outbound adapter that implements the IDownstreamService port
-public class HttpDownstreamService : IDownstreamService
+namespace ApiGateway.Adapters.Outbound.Http
 {
-    private readonly HttpClient _httpClient;
-    private readonly Dictionary<string, string> _serviceUrls;
-    private readonly JsonSerializerOptions _jsonOptions;
-
-    public HttpDownstreamService(HttpClient httpClient, Dictionary<string, string> serviceUrls)
+    public class HttpDownstreamService : IDownstreamService
     {
-        _httpClient = httpClient;
-        _serviceUrls = serviceUrls;
-        _jsonOptions = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        };
-    }
+        private readonly HttpClient _httpClient;
+        private readonly ILoadBalancer _loadBalancer;
 
-    public async Task<ServiceResponse> ForwardRequestAsync(
-        string serviceName,
-        string path,
-        string method,
-        object? body = null)
-    {
-        if (!_serviceUrls.TryGetValue(serviceName, out var baseUrl))
+        public HttpDownstreamService(HttpClient httpClient, ILoadBalancer loadBalancer)
         {
-            throw new InvalidOperationException($"Service '{serviceName}' not found in configuration");
+            _httpClient = httpClient;
+            _loadBalancer = loadBalancer;
         }
 
-        var url = $"{baseUrl.TrimEnd('/')}{path}";
-
-        try
+        public async Task<ApiResponse> ForwardRequestAsync(ApiRequest request)
         {
-            HttpResponseMessage response = method.ToUpper() switch
-            {
-                "GET" => await _httpClient.GetAsync(url),
-                "POST" => await SendWithBodyAsync(url, HttpMethod.Post, body),
-                "PUT" => await SendWithBodyAsync(url, HttpMethod.Put, body),
-                "DELETE" => await _httpClient.DeleteAsync(url),
-                _ => throw new NotSupportedException($"HTTP method '{method}' not supported")
-            };
+            string serviceName = ResolveServiceNameFromPath(request.Path);
+            string baseUrl = _loadBalancer.ResolveEndpoint(serviceName);
 
-            var content = await response.Content.ReadAsStringAsync();
-            var headers = response.Headers
-                .ToDictionary(h => h.Key, h => string.Join(",", h.Value));
+            string url = baseUrl.TrimEnd('/') + request.Path;
 
-            return new ServiceResponse
+            if (!string.IsNullOrEmpty(request.QueryString))
+                url += "?" + request.QueryString.TrimStart('?');
+
+            var method = new HttpMethod(request.Method);
+            var msg = new HttpRequestMessage(method, url);
+
+            if (!string.IsNullOrEmpty(request.Body) &&
+                (method == HttpMethod.Post || method == HttpMethod.Put || method.Method == "PATCH"))
             {
-                StatusCode = (int)response.StatusCode,
-                Content = content,
-                Headers = headers
+                msg.Content = new StringContent(request.Body, Encoding.UTF8, "application/json");
+            }
+
+            foreach (var h in request.Headers)
+                msg.Headers.TryAddWithoutValidation(h.Key, h.Value);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var resp = await _httpClient.SendAsync(msg);
+            var content = await resp.Content.ReadAsStringAsync();
+            sw.Stop();
+
+            return new ApiResponse
+            {
+                Success = resp.IsSuccessStatusCode,
+                StatusCode = (int)resp.StatusCode,
+                Message = content,
+                TargetInstance = baseUrl,
+                ResponseTime = sw.ElapsedMilliseconds
             };
         }
-        catch (HttpRequestException ex)
+
+        private string ResolveServiceNameFromPath(string path)
         {
-            throw new InvalidOperationException($"Failed to call downstream service: {ex.Message}", ex);
+            var p = path.ToLower();
+
+            if (p.StartsWith("/api/diagnosis")) return "DiagnosisService";
+            if (p.StartsWith("/api/doctors")) return "DoctorService";
+            if (p.StartsWith("/api/ai/image")) return "ImageAnalysisService";
+            if (p.StartsWith("/api/ai/symptom")) return "SymptomAnalysisService";
+            if (p.StartsWith("/api/ai/lab")) return "LabAnalysisService";
+            if (p.StartsWith("/api/notifications")) return "NotificationService";
+            if (p.StartsWith("/api/audit")) return "AuditService";
+
+            throw new InvalidOperationException($"Cannot resolve service for path '{path}'.");
         }
-    }
-
-    private async Task<HttpResponseMessage> SendWithBodyAsync(
-        string url,
-        HttpMethod method,
-        object? body)
-    {
-        var request = new HttpRequestMessage(method, url);
-
-        if (body != null)
-        {
-            var json = JsonSerializer.Serialize(body, _jsonOptions);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        }
-
-        return await _httpClient.SendAsync(request);
     }
 }

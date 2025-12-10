@@ -1,4 +1,3 @@
-using ApiGateway.Adapters.Inbound.Http.Controllers;
 using ApiGateway.Adapters.Outbound.Http;
 using ApiGateway.Adapters.Outbound.Messaging;
 using ApiGateway.Adapters.Outbound.RateLimiting;
@@ -7,52 +6,41 @@ using ApiGateway.Ports;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container
+// Controllers
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// Configure HttpClient for downstream services
+// HttpClient for outbound calls
 builder.Services.AddHttpClient();
 
-// Register Ports (Interfaces) with their Adapter implementations
-// This is where we wire the hexagonal architecture together
+// RateLimiter – your constructor takes ONLY (int requestsPerMinute)
+builder.Services.AddSingleton<IRateLimiter>(_ =>
+    new InMemoryRateLimiter(100)
+);
 
-// Rate Limiter - Outbound Adapter
-builder.Services.AddSingleton<IRateLimiter>(provider => 
-    new InMemoryRateLimiter(requestsPerMinute: 100));
-
-// Message Publisher - Outbound Adapter
-builder.Services.AddSingleton<IMessagePublisher>(provider =>
+// Kafka publisher (your real interface needs PublishAsync and PublishEventAsync<T>)  
+// Adjust the constructor only if needed. Your provided interface is fine.
+builder.Services.AddSingleton<IMessagePublisher>(sp =>
 {
-    var kafkaBootstrapServers = builder.Configuration["Kafka:BootstrapServers"] 
-        ?? "localhost:9092";
-    return new KafkaMessagePublisher(kafkaBootstrapServers);
+    var config = sp.GetRequiredService<IConfiguration>();
+    var bootstrap = config["Kafka:BootstrapServers"] ?? "localhost:9092";
+    return new KafkaMessagePublisher(bootstrap);
 });
 
-// Downstream Service - Outbound Adapter
-builder.Services.AddScoped<IDownstreamService>(provider =>
-{
-    var httpClient = provider.GetRequiredService<HttpClient>();
-    
-    // Configure downstream service URLs (in production, load from configuration)
-    var serviceUrls = new Dictionary<string, string>
-    {
-        ["WeatherService"] = builder.Configuration["Services:WeatherService"] 
-            ?? "http://localhost:5001",
-        ["UserService"] = builder.Configuration["Services:UserService"] 
-            ?? "http://localhost:5002"
-    };
-    
-    return new HttpDownstreamService(httpClient, serviceUrls);
-});
+// Load balancer
+builder.Services.AddSingleton<ILoadBalancer, RoundRobinLoadBalancer>();
 
-// Core Domain Service
+// Downstream service
+builder.Services.AddScoped<IDownstreamService, HttpDownstreamService>();
+
+// Core domain service
 builder.Services.AddScoped<GatewayService>();
+builder.Services.AddScoped<IGatewayService, GatewayService>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline
+// Pipeline
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -63,9 +51,7 @@ app.UseHttpsRedirection();
 app.UseAuthorization();
 app.MapControllers();
 
-Console.WriteLine(" API Gateway started successfully!");
-Console.WriteLine($" Kafka Bootstrap: {builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092"}");
-Console.WriteLine($" Rate Limit: 100 requests per minute");
-Console.WriteLine($" Listening on: {builder.Configuration["ASPNETCORE_URLS"] ?? "http://localhost:5000"}");
+Console.WriteLine("API Gateway running...");
+Console.WriteLine($"Kafka Bootstrap: {builder.Configuration["Kafka:BootstrapServers"]}");
 
 app.Run();

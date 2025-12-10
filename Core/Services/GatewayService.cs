@@ -1,230 +1,201 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using ApiGateway.Ports;
+using Microsoft.Extensions.Logging;
 
-namespace ApiGateway.Core.Services;
+namespace ApiGateway.Core.Services
+{
+    public interface IGatewayService
+    {
+        Task<ApiResponse> ProcessRequestAsync(ApiRequest request);
 
-// Domain Entities in the same file for simplicity
+        Task<RateLimitInfo> GetRateLimitInfoAsync(string clientId, string endpoint);
+    }
+
+    /// <summary>
+    /// Core gateway service that orchestrates request processing
+    /// </summary>
+    public class GatewayService : IGatewayService
+    {
+        private readonly IRateLimiter _rateLimiter;
+        private readonly IDownstreamService _downstreamService;
+        private readonly IMessagePublisher _messagePublisher;
+        private readonly ILogger<GatewayService> _logger;
+
+        public GatewayService(
+            IRateLimiter rateLimiter,
+            IDownstreamService downstreamService,
+            IMessagePublisher messagePublisher,
+            ILogger<GatewayService> logger)
+        {
+            _rateLimiter = rateLimiter ?? throw new ArgumentNullException(nameof(rateLimiter));
+            _downstreamService = downstreamService ?? throw new ArgumentNullException(nameof(downstreamService));
+            _messagePublisher = messagePublisher ?? throw new ArgumentNullException(nameof(messagePublisher));
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        }
+
+        public async Task<ApiResponse> ProcessRequestAsync(ApiRequest request)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+            try
+            {
+                var endpointKey = string.IsNullOrWhiteSpace(request.Endpoint)
+                    ? request.Path
+                    : request.Endpoint;
+
+                // 1) Rate limiting
+                _logger.LogDebug("Checking rate limit for client {ClientId} on {Endpoint}",
+                    request.ClientId, endpointKey);
+
+                var allowed = await _rateLimiter.IsRequestAllowedAsync(request.ClientId, endpointKey);
+                if (!allowed)
+                {
+                    _logger.LogWarning("Rate limit exceeded for client {ClientId} on {Endpoint}",
+                        request.ClientId, endpointKey);
+
+                    await PublishEventAsync(request, 429, "Rate limit exceeded", stopwatch.ElapsedMilliseconds);
+
+                    return new ApiResponse
+                    {
+                        Success = false,
+                        Message = "Rate limit exceeded. Please try again later.",
+                        StatusCode = 429
+                    };
+                }
+
+                // 2) Forward to downstream
+                _logger.LogInformation("Forwarding request {RequestId} from client {ClientId} to {Path}",
+                    request.RequestId, request.ClientId, request.Path);
+
+                var response = await _downstreamService.ForwardRequestAsync(request);
+
+                // 3) Publish success event
+                await PublishEventAsync(request, response.StatusCode, "Request processed", stopwatch.ElapsedMilliseconds);
+
+                _logger.LogInformation("Request {RequestId} completed with status {StatusCode} in {ElapsedMs}ms",
+                    request.RequestId, response.StatusCode, stopwatch.ElapsedMilliseconds);
+
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error processing request {RequestId} from client {ClientId}",
+                    request.RequestId, request.ClientId);
+
+                await PublishEventAsync(request, 500, ex.Message, stopwatch.ElapsedMilliseconds);
+
+                return new ApiResponse
+                {
+                    Success = false,
+                    Message = "An error occurred processing your request",
+                    StatusCode = 500
+                };
+            }
+            finally
+            {
+                stopwatch.Stop();
+            }
+        }
+
+        /// <summary>
+        /// Exposes basic rate-limit info for the controller.
+        /// </summary>
+        public async Task<RateLimitInfo> GetRateLimitInfoAsync(string clientId, string endpoint)
+        {
+            var remaining = await _rateLimiter.GetRemainingRequestsAsync(clientId, endpoint);
+
+            return new RateLimitInfo
+            {
+                RemainingRequests = remaining
+            };
+        }
+
+        private async Task PublishEventAsync(ApiRequest request, int statusCode, string message, long elapsedMs)
+        {
+            try
+            {
+                var gatewayEvent = new GatewayEvent
+                {
+                    RequestId = request.RequestId,
+                    ClientId = request.ClientId,
+                    Path = request.Path,
+                    Method = request.Method,
+                    StatusCode = statusCode,
+                    Message = message,
+                    Timestamp = DateTime.UtcNow,
+                    ProcessingTimeMs = elapsedMs
+                };
+
+                // Topic name "gateway-events" can come from config if you want later
+                await _messagePublisher.PublishEventAsync("gateway-events", gatewayEvent);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to publish event for request {RequestId}", request.RequestId);
+            }
+        }
+    }
+}
+
+// ===== Domain Models (you can move these to separate files later) =====
+
 public class ApiRequest
 {
     public string RequestId { get; set; } = Guid.NewGuid().ToString();
     public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Logical endpoint key used for rate limiting (eg: "/api/diagnosis")
+    /// </summary>
     public string Endpoint { get; set; } = string.Empty;
-    public string Method { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Actual path sent to downstream services (eg: "/api/diagnosis/analyze")
+    /// </summary>
     public string Path { get; set; } = string.Empty;
-    public object? Body { get; set; }
-    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+
+    public string Method { get; set; } = "GET";
+    public string? QueryString { get; set; }
+    public string? Body { get; set; }
     public Dictionary<string, string> Headers { get; set; } = new();
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }
 
-public class RouteConfig
+public class ApiResponse
 {
-    public string Path { get; set; } = string.Empty;
-    public string DownstreamService { get; set; } = string.Empty;
-    public string DownstreamPath { get; set; } = string.Empty;
-    public List<string> AllowedMethods { get; set; } = new();
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public int StatusCode { get; set; }
+
+    /// <summary>
+    /// Which downstream instance handled the request (from load balancer)
+    /// </summary>
+    public string? TargetInstance { get; set; }
+
+    /// <summary>
+    /// How long the downstream call took, in ms
+    /// </summary>
+    public long? ResponseTime { get; set; }
 }
 
-public class RequestProcessedEvent
+public class GatewayEvent
 {
     public string RequestId { get; set; } = string.Empty;
     public string ClientId { get; set; } = string.Empty;
-    public string Endpoint { get; set; } = string.Empty;
-    public int StatusCode { get; set; }
-    public DateTime ProcessedAt { get; set; } = DateTime.UtcNow;
-    public bool RateLimited { get; set; }
-}
-
-
-/// Core service that orchestrates API Gateway functionality
-/// This is the heart of the hexagonal architecture
-
-public class GatewayService
-{
-    private readonly IRateLimiter _rateLimiter;
-    private readonly IMessagePublisher _messagePublisher;
-    private readonly IDownstreamService _downstreamService;
-    private readonly Dictionary<string, RouteConfig> _routes;
-
-    public GatewayService(
-        IRateLimiter rateLimiter,
-        IMessagePublisher messagePublisher,
-        IDownstreamService downstreamService)
-    {
-        _rateLimiter = rateLimiter;
-        _messagePublisher = messagePublisher;
-        _downstreamService = downstreamService;
-        _routes = InitializeRoutes();
-    }
-
-    /// <summary>
-    /// Processes an incoming API request through the gateway
-    /// </summary>
-    public async Task<GatewayResponse> ProcessRequestAsync(ApiRequest request)
-    {
-        //  Validate the request
-        if (string.IsNullOrEmpty(request.ClientId))
-        {
-            return new GatewayResponse
-            {
-                StatusCode = 401,
-                Message = "Client ID is required",
-                Success = false
-            };
-        }
-
-        //  Check rate limiting
-        var isAllowed = await _rateLimiter.IsRequestAllowedAsync(request.ClientId, request.Endpoint);
-
-        if (!isAllowed)
-        {
-            // Publish rate limit event to Kafka
-            await PublishRequestEventAsync(request, 429, true);
-
-            return new GatewayResponse
-            {
-                StatusCode = 429,
-                Message = "Rate limit exceeded",
-                Success = false
-            };
-        }
-
-        // Find route 
-        var route = FindRoute(request.Path);
-        if (route == null)
-        {
-            await PublishRequestEventAsync(request, 404, false);
-
-            return new GatewayResponse
-            {
-                StatusCode = 404,
-                Message = "Route not found",
-                Success = false
-            };
-        }
-
-        //  Validate HTTP method
-        if (!route.AllowedMethods.Contains(request.Method.ToUpper()))
-        {
-            await PublishRequestEventAsync(request, 405, false);
-
-            return new GatewayResponse
-            {
-                StatusCode = 405,
-                Message = "Method not allowed",
-                Success = false
-            };
-        }
-
-        // Forward request to downstream service
-        try
-        {
-            var serviceResponse = await _downstreamService.ForwardRequestAsync(
-                route.DownstreamService,
-                route.DownstreamPath,
-                request.Method,
-                request.Body
-            );
-
-            // Publish success event to Kafka
-            await PublishRequestEventAsync(request, serviceResponse.StatusCode, false);
-
-            return new GatewayResponse
-            {
-                StatusCode = serviceResponse.StatusCode,
-                Message = serviceResponse.Content,
-                Success = true,
-                Headers = serviceResponse.Headers
-            };
-        }
-        catch (Exception ex)
-        {
-            // Handle errors and publish failure event
-            await PublishRequestEventAsync(request, 500, false);
-
-            return new GatewayResponse
-            {
-                StatusCode = 500,
-                Message = $"Error forwarding request: {ex.Message}",
-                Success = false
-            };
-        }
-    }
-
-
-    /// Gets rate limit information for a client
-
-    public async Task<RateLimitInfo> GetRateLimitInfoAsync(string clientId, string endpoint)
-    {
-        var remaining = await _rateLimiter.GetRemainingRequestsAsync(clientId, endpoint);
-
-        return new RateLimitInfo
-        {
-            ClientId = clientId,
-            Endpoint = endpoint,
-            RemainingRequests = remaining
-        };
-    }
-
-    private RouteConfig? FindRoute(string path)
-    {
-        // Simple routing logic - can be enhanced
-        foreach (var route in _routes.Values)
-        {
-            if (path.StartsWith(route.Path, StringComparison.OrdinalIgnoreCase))
-            {
-                return route;
-            }
-        }
-        return null;
-    }
-
-    private async Task PublishRequestEventAsync(ApiRequest request, int statusCode, bool rateLimited)
-    {
-        var evt = new RequestProcessedEvent
-        {
-            RequestId = request.RequestId,
-            ClientId = request.ClientId,
-            Endpoint = request.Endpoint,
-            StatusCode = statusCode,
-            ProcessedAt = DateTime.UtcNow,
-            RateLimited = rateLimited
-        };
-
-        await _messagePublisher.PublishEventAsync("gateway-events", evt);
-    }
-
-    private Dictionary<string, RouteConfig> InitializeRoutes()
-    {
-        return new Dictionary<string, RouteConfig>
-        {
-            ["weather"] = new RouteConfig
-            {
-                Path = "/api/weather",
-                DownstreamService = "WeatherService",
-                DownstreamPath = "/weather",
-                AllowedMethods = new List<string> { "GET" }
-            },
-            ["users"] = new RouteConfig
-            {
-                Path = "/api/users",
-                DownstreamService = "UserService",
-                DownstreamPath = "/users",
-                AllowedMethods = new List<string> { "GET", "POST", "PUT", "DELETE" }
-            }
-        };
-    }
-}
-
-public class GatewayResponse
-{
+    public string Path { get; set; } = string.Empty;
+    public string Method { get; set; } = string.Empty;
     public int StatusCode { get; set; }
     public string Message { get; set; } = string.Empty;
-    public bool Success { get; set; }
-    public Dictionary<string, string> Headers { get; set; } = new();
+    public DateTime Timestamp { get; set; }
+    public long ProcessingTimeMs { get; set; }
 }
 
 public class RateLimitInfo
 {
-    public string ClientId { get; set; } = string.Empty;
-    public string Endpoint { get; set; } = string.Empty;
     public int RemainingRequests { get; set; }
 }

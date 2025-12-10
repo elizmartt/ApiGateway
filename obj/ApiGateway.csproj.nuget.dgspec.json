@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "C:\\Users\\User\\ApiGateway\\ApiGateway.csproj": {}
+    "C:\\Users\\User\\MedicalSystem\\ApiGateway\\ApiGateway.csproj": {}
   },
   "projects": {
-    "C:\\Users\\User\\ApiGateway\\ApiGateway.csproj": {
+    "C:\\Users\\User\\MedicalSystem\\ApiGateway\\ApiGateway.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "C:\\Users\\User\\ApiGateway\\ApiGateway.csproj",
+        "projectUniqueName": "C:\\Users\\User\\MedicalSystem\\ApiGateway\\ApiGateway.csproj",
         "projectName": "ApiGateway",
-        "projectPath": "C:\\Users\\User\\ApiGateway\\ApiGateway.csproj",
+        "projectPath": "C:\\Users\\User\\MedicalSystem\\ApiGateway\\ApiGateway.csproj",
         "packagesPath": "C:\\Users\\User\\.nuget\\packages\\",
-        "outputPath": "C:\\Users\\User\\ApiGateway\\obj\\",
+        "outputPath": "C:\\Users\\User\\MedicalSystem\\ApiGateway\\obj\\",
         "projectStyle": "PackageReference",
         "fallbackFolders": [
           "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"

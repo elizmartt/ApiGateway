@@ -1,24 +1,49 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using ApiGateway.Core.Services;
-using Microsoft.AspNetCore.Mvc;
 using ApiGateway.Ports;
+using Microsoft.AspNetCore.Mvc;
 
 namespace ApiGateway.Adapters.Inbound.Http.Controllers;
 
-///REST API controller
 [ApiController]
 [Route("gateway")]
-///
 public class GatewayController : ControllerBase
 {
-    private readonly GatewayService _gatewayService;
+    private readonly IGatewayService _gatewayService;
+    private readonly IRateLimiter _rateLimiter;
 
-    public GatewayController(GatewayService gatewayService)
+    public GatewayController(IGatewayService gatewayService, IRateLimiter rateLimiter)
     {
         _gatewayService = gatewayService;
+        _rateLimiter = rateLimiter;
     }
 
     /// <summary>
-    /// Main gateway endpoint forwards requests to downstream services
+    /// Health check endpoint for the gateway.
+    /// </summary>
+    [HttpGet("health")]
+    public async Task<IActionResult> Health()
+    {
+        var clientId = Request.Headers["X-Client-Id"].FirstOrDefault() ?? "anonymous";
+        var endpoint = "/health";
+
+        if (!await _rateLimiter.IsRequestAllowedAsync(clientId, endpoint))
+        {
+            return StatusCode(429, new { message = "Rate limit exceeded" });
+        }
+
+        return Ok(new
+        {
+            status = "healthy",
+            timestamp = DateTime.UtcNow
+        });
+    }
+
+    /// <summary>
+    /// Main gateway endpoint that forwards requests to downstream services.
     /// </summary>
     [HttpGet("api/{*path}")]
     [HttpPost("api/{*path}")]
@@ -26,66 +51,49 @@ public class GatewayController : ControllerBase
     [HttpDelete("api/{*path}")]
     public async Task<IActionResult> ForwardRequest(string path)
     {
-        // Extract client ID from header 
         var clientId = Request.Headers["X-Client-Id"].FirstOrDefault() ?? "anonymous";
+        var endpoint = "/api/" + path;
 
-        object? body = null;
+        string? body = null;
         if (Request.ContentLength > 0)
         {
             using var reader = new StreamReader(Request.Body);
-            var bodyText = await reader.ReadToEndAsync();
-            body = bodyText;
+            body = await reader.ReadToEndAsync();
         }
 
-        // Create domain request object
         var apiRequest = new ApiRequest
         {
             ClientId = clientId,
-            Endpoint = $"/api/{path}",
-            Path = $"/api/{path}",
+            Endpoint = endpoint,          // used for rate limiting
+            Path = endpoint,              // used for routing / LB
             Method = Request.Method,
             Body = body,
             Headers = Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString())
         };
 
-        // Call core domain service
         var response = await _gatewayService.ProcessRequestAsync(apiRequest);
 
-        var rateLimitInfo = await _gatewayService.GetRateLimitInfoAsync(clientId, apiRequest.Endpoint);
-        Response.Headers.Append("X-RateLimit-Remaining", rateLimitInfo.RemainingRequests.ToString());
+        var rateLimitInfo = await _gatewayService.GetRateLimitInfoAsync(clientId, endpoint);
+        Response.Headers["X-RateLimit-Remaining"] = rateLimitInfo.RemainingRequests.ToString();
 
-        // Convert domain response to HTTP response
         return StatusCode(response.StatusCode, new
         {
             success = response.Success,
             message = response.Message,
-            requestId = apiRequest.RequestId
+            requestId = apiRequest.RequestId,
+            targetInstance = response.TargetInstance,
+            responseTime = response.ResponseTime
         });
     }
 
-
-    /// Health check endpoint
-    [HttpGet("health")]
-    public async Task<IActionResult> HealthCheck([FromServices] IRateLimiter limiter)
-    {
-        var clientId = Request.Headers["X-Client-Id"].FirstOrDefault() ?? "anonymous";
-        var endpoint = "/health"; // normalize a fixed key
-        if (!await limiter.IsRequestAllowedAsync(clientId, endpoint))
-            return StatusCode(429, new { message = "Rate limit exceeded" });
-
-        return Ok(new { status = "healthy", timestamp = DateTime.UtcNow });
-    }
-
-
-
-    /// Get rate limit information for current client
-
+    /// <summary>
+    /// Get rate-limit info for the current client.
+    /// </summary>
     [HttpGet("ratelimit")]
     public async Task<IActionResult> GetRateLimitInfo([FromQuery] string endpoint = "/api")
     {
         var clientId = Request.Headers["X-Client-Id"].FirstOrDefault() ?? "anonymous";
         var info = await _gatewayService.GetRateLimitInfoAsync(clientId, endpoint);
-
         return Ok(info);
     }
 }
